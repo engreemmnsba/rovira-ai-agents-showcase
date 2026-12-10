@@ -1,0 +1,88 @@
+# SAMPLE (Rovira AI agents): CI/CD for the agent system (GitHub Actions).
+# Tests run on GitHub with an in-memory database; only a green push to main deploys, on a
+# self-hosted runner, with a health check and an automatic rollback to the previous commit.
+
+# CI/CD: every change is tested first, and only a push to main that passed is
+# deployed to the production droplet. No manual SSH, no manual `git pull`, ever.
+#
+# - "test" runs on GitHub's own machines, for every pull request and every
+#   push to main. It uses an in-memory database: no keys, no real messages.
+# - "deploy" runs on the self-hosted runner on the droplet (see
+#   docs/DEPLOYMENT.md), only for main, only after "test" passed. If the new
+#   version does not stay up, it goes back to the previous one by itself.
+
+name: Test and deploy Rovira Bot
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20 # same major version as the droplet
+      - run: npm install --omit=dev
+      - name: Every file parses
+        run: find src test -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Every module loads
+        run: node --import ./test/fake-firebase.js test/load-all.js
+      - name: Approval, learning and office tests
+        run: npm run test:office
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    steps:
+      - name: Pull latest code
+        run: |
+          cd /opt/rovira-freelance-agent
+          git rev-parse HEAD > "$RUNNER_TEMP/previous"
+          git fetch origin main
+          git reset --hard origin/main
+
+      - name: Install dependencies
+        run: |
+          cd /opt/rovira-freelance-agent
+          rm -rf node_modules
+          npm install --omit=dev
+
+      - name: Install the browser for app tours (optional)
+        run: |
+          cd /opt/rovira-freelance-agent
+          export PLAYWRIGHT_BROWSERS_PATH=/opt/rovira-freelance-agent/.browsers
+          npx playwright install chromium-headless-shell || echo "::warning::browser not installed; app tours fall back to the picture library"
+          sudo -n env "PATH=$PATH" npx playwright install-deps chromium-headless-shell || echo "::warning::browser system libraries not installed"
+
+      - name: Restart the bot
+        run: sudo systemctl restart rovira-bot
+
+      - name: Confirm it stays running
+        run: |
+          for i in 1 2 3 4; do
+            sleep 5
+            systemctl is-active --quiet rovira-bot || { echo "rovira-bot failed - check: sudo journalctl -u rovira-bot -n 50"; exit 1; }
+          done
+          echo "rovira-bot is running"
+
+      - name: Go back to the previous version if anything failed
+        if: failure()
+        run: |
+          cd /opt/rovira-freelance-agent
+          test -s "$RUNNER_TEMP/previous" || exit 0
+          git reset --hard "$(cat "$RUNNER_TEMP/previous")"
+          rm -rf node_modules
+          npm install --omit=dev
+          sudo systemctl restart rovira-bot

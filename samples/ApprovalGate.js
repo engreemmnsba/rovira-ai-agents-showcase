@@ -1,6 +1,11 @@
+// SAMPLE (Rovira AI agents): the single approval gate every external action must pass through.
+// Agents can only REQUEST an action; a human decision moves it on, inside a transaction so
+// two channels (Telegram + office) can never approve twice. Copied unchanged from the private repo.
+
 import { db } from "../config/firebase.js";
 import { logAudit } from "./AuditLog.js";
 import { requiresApproval } from "./Permissions.js";
+import { learnFromRejection } from "./Learning.js";
 import { sendWhatsAppAlert } from "../integrations/WhatsAppClient.js";
 import { sendTelegramMessage } from "../integrations/TelegramClient.js";
 
@@ -102,22 +107,21 @@ export async function decideApproval(approvalId, decision, { decidedBy = "reem",
   }
 
   const ref = db.collection("approvals").doc(approvalId);
-  const doc = await ref.get();
-  if (!doc.exists) throw new Error(`No approval request found with id "${approvalId}".`);
-
-  const data = doc.data();
-  if (data.status !== "WAITING_APPROVAL") {
-    return { alreadyDecided: true, status: data.status, summary: data.summary, agentId: data.agentId, actionType: data.actionType };
-  }
-
   const newStatus = decision === "approve" ? "APPROVED" : "REJECTED";
 
-  await ref.update({
-    status: newStatus,
-    decidedAt: new Date(),
-    decidedBy,
-    decisionNote: reason
+  // A transaction, because Telegram and the office can both decide: only the
+  // first decision counts, so nothing can be published twice.
+  const { data, decided } = await db.runTransaction(async tx => {
+    const doc = await tx.get(ref);
+    if (!doc.exists) throw new Error(`No approval request found with id "${approvalId}".`);
+    const current = doc.data();
+    if (current.status !== "WAITING_APPROVAL") return { data: current, decided: false };
+    tx.update(ref, { status: newStatus, decidedAt: new Date(), decidedBy, decisionNote: reason });
+    return { data: current, decided: true };
   });
+  if (!decided) {
+    return { alreadyDecided: true, status: data.status, summary: data.summary, agentId: data.agentId, actionType: data.actionType };
+  }
 
   await logAudit({
     actorType: "user",
@@ -127,6 +131,11 @@ export async function decideApproval(approvalId, decision, { decidedBy = "reem",
     details: reason || data.summary,
     relatedApprovalId: approvalId
   });
+
+  // Reem said why → the agent remembers it for its next draft.
+  if (newStatus === "REJECTED" && decidedBy === "reem") {
+    await learnFromRejection({ agentId: data.agentId, summary: data.summary, reason });
+  }
 
   // Best-effort sync of the linked opportunity record, if there is one —
   // not required for every actionType, so failures here don't block the
@@ -142,4 +151,18 @@ export async function decideApproval(approvalId, decision, { decidedBy = "reem",
   }
 
   return { alreadyDecided: false, status: newStatus, summary: data.summary, agentId: data.agentId, actionType: data.actionType };
+}
+
+/**
+ * An old news report makes room for the new one. Only for DELIVER_WORK, and
+ * only while it is still waiting: it can never approve or execute anything.
+ */
+export async function supersede(approvals) {
+  for (const { id } of approvals) {
+    const ref = db.collection("approvals").doc(id);
+    await db.runTransaction(async tx => {
+      const doc = await tx.get(ref);
+      if (doc.data()?.status === "WAITING_APPROVAL" && doc.data().actionType === "DELIVER_WORK") tx.update(ref, { status: "SUPERSEDED", decidedAt: new Date() });
+    });
+  }
 }
