@@ -1,143 +1,108 @@
-# Rovira AI Workforce — Showcase
+# Rovira AI Agents
 
-**English** · [اقرأ بالعربية](README.ar.md)
+**A multi-agent AI system that runs the day-to-day work of a small software company — with a human approval gate in front of everything that touches the outside world.**
 
-![Rovira AI Agents — an AI workforce you control from your phone](docs/screenshots/cover.png)
+English · [العربية](README.ar.md)
 
-> A multi-agent AI system that runs the day-to-day operations of a small software studio
-> (finding freelance work, producing social content, and answering customers on WhatsApp),
-> with a **human-in-the-loop approval gate** on every action that touches the outside world.
-
-> ℹ️ This repository is a public showcase. It contains the core source code (agents, approval gate,
-> integrations). Deployment configuration, credentials, and private business data are not included,
-> so the code does not run as-is without its own `.env` and Firebase project.
->
-> © Reem Mansour. All rights reserved. The code is shared for viewing only. It may not be used,
-> copied, modified, or redistributed without written permission.
+> This repository is a public showcase. The full system lives in a private repository and is available for review on request: **reem.mns.ba@gmail.com**. The [`samples/`](samples) folder contains real files copied from it.
 
 ---
 
-## 🎯 The Problem
+## What it does
 
-A solo founder or small studio spends hours every week on work that is repetitive but still needs judgment:
+- **Aya, a WhatsApp sales assistant** — answers customers who message first, only from approved product sheets and the company profile. It never gives prices, dates, discounts or promises; anything outside that scope is handed to a human on Telegram, and once the human replies, Aya goes silent in that chat. It has no way to start a conversation or broadcast.
+- **24 role agents** (defined in one file, `roles.js`) — market research, competitor watch, leads, marketing manager, reels, ads, Google Play pages, requirements & pricing, backend, Flutter, UI/UX, security, a CTO, app owners, career coach, motion and montage. Each one does a task, then its result **waits for a human decision**. Around them run ~10 specialized agents (accountant, follow-ups, quality review, token keeper, initiative, etc.).
+- **A live office** — a password-protected web app showing every agent, pending approvals, recent work, spending and lessons learned. Its buttons call the exact same functions as Telegram and the CLI; it has no power of its own.
+- **Team meetings led by a CTO agent** — the founder raises a topic, 2–7 agents give opinions, answer each other, and the leader closes with **one** structured decision: the steps, who owns each, and only the yes/no questions nobody else can answer.
+- **A video studio** — an agent tours the real web app in a headless browser, keeps screenshots, and the code renders a vertical 1080×1920 MP4 with ffmpeg (text set in code, real screens only — nothing invented by an image model).
+- **App testers** — a web tester whose daily checks actually open the public pages (status, speed, mobile viewport, broken links); Android, iOS and Windows testers that write targeted test plans (they are told plainly they cannot run the apps, and may not claim they did).
+- **Security checks** — a daily, read-only, no-AI scan of the company's *own* pages and server: TLS certificate expiry, security headers, exposed private files (`.env`, `.git/config`, …), `.env` file permissions, and `npm audit`. The agent reports only what is new.
+- **A Telegram manager** — the founder's main interface: approve/reject, assign tasks, call meetings, see costs, by text or voice.
 
-- Scanning freelance platforms for relevant projects and writing proposals
-- Keeping LinkedIn and Instagram active with consistent, on-brand posts
-- Answering the same customer questions on WhatsApp, often outside working hours
-- Qualifying website leads before a real conversation starts
-
-Fully autonomous AI is risky here: one wrong message, price, or post goes straight to a real client.
-
-## 💡 The Solution
-
-A team of specialised AI agents, coordinated by a central orchestrator, handles the routine work.
-**The agents draft and a human decides.** Every external or commercial action waits for one-tap
-approval on Telegram before it runs.
-
----
-
-## 🤖 The Agents
-
-| Agent | What it does |
-|---|---|
-| **Freelance Search Agent** | Polls freelance platforms on a schedule, filters projects against a skills profile, and drafts a tailored proposal only for strong matches |
-| **LinkedIn Content Agent** | Drafts posts from a queue of ideas or from real past projects, on a weekly cadence |
-| **Instagram Content Agent** | Writes the caption and headline, then picks a real product screenshot or generates an AI scene, and composes a finished, on-brand 1080×1350 image |
-| **Saad: WhatsApp Customer Agent** | Answers customer questions in Arabic, strictly from approved product sheets. Hands the chat over to a human the moment it can't answer |
-| **Lead Flow** | A scripted (non-AI) qualification flow for website leads: project type → budget → timeline. Sends an instant, prioritised summary to the owner |
-
----
-
-## 🏗️ Architecture (high level)
+## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph Agents
-        FS[Freelance Search]
-        LI[LinkedIn Content]
-        IG[Instagram Content]
-        SA[Saad · WhatsApp]
+    subgraph People
+      F[Founder]
+      C[Customers]
     end
 
-    MA[Master Agent<br/>scheduler + registry] --> Agents
-    Agents -->|request| AG{Approval Gate}
-    AG -->|alert| TG[Telegram<br/>owner's control panel]
-    TG -->|approve / reject| AG
-    AG -->|approved only| EX[Executor]
-    EX --> EXT[(LinkedIn · Instagram ·<br/>Facebook · WhatsApp)]
+    C -- WhatsApp --> AYA[Aya<br/>scoped sales assistant]
+    AYA -- out of scope --> TG
 
-    Agents <--> DB[(Cloud Firestore<br/>state · audit log · knowledge)]
-    Agents <--> AI[Claude API]
+    F <--> TG[Telegram manager]
+    F <--> OFF[Live office<br/>web app]
+
+    subgraph Agents
+      MA[MasterAgent<br/>scheduler + registry]
+      RA[24 role agents<br/>roles.js]
+      SA[Specialized agents<br/>accountant, quality, ...]
+      TD[TeamDiscussion<br/>CTO-led meetings]
+      VS[Video studio<br/>browser tour + ffmpeg]
+      CK[Site & security checks]
+    end
+
+    TG --> MA
+    MA --> RA & SA
+    RA --> TD
+    RA --> VS
+    RA --> CK
+
+    RA & SA & TD & VS & AYA --> TC[TrackedClaude<br/>budget + caching + per-agent cost]
+    TC --> CL[(Claude API)]
+
+    RA & SA -- requestApproval --> AG{{Approval gate}}
+    AG -- notify --> TG
+    TG & OFF -- approve / reject --> AG
+    AG -- APPROVED only --> EX[Executor<br/>re-checks status]
+    EX --> EXT[LinkedIn · Instagram · Facebook]
+
+    AG & EX & TC --> DB[(Firestore<br/>approvals, audit log, usage)]
 ```
 
-### Safety by design
+## Engineering highlights
 
-- **Deny by default.** Every action type is classified as *internal* (safe to run on its own) or *gated*. Anything not explicitly marked internal is gated.
-- **Single door.** Agents have no function that sends, publishes, or pays. They can only *request approval*.
-- **Executor double-checks.** It re-verifies the approval state itself before running and verifies the result afterwards.
-  Lifecycle: `WAITING_APPROVAL → APPROVED → EXECUTED → VERIFIED`
-- **Append-only audit log.** Every action, whether attempted, blocked, approved, or executed, is recorded.
-- **Hard guardrails for the customer agent.** Code-level checks block any price, date, discount, or promise that isn't in the approved catalogue, whatever the model generates.
-- **One draft at a time.** Content agents never pile up unreviewed drafts.
+### 1. Nothing external happens without a human
+- **Problem:** autonomous agents that can post, message or spend are one bad prompt away from a public mistake.
+- **Decision:** agents have no "send" function at all. Every action type is classified in one permission matrix, **deny-by-default**; external ones can only call `requestApproval()`, which writes a `WAITING_APPROVAL` record and an audit entry. Only a human decision moves it on — inside a database **transaction**, so Telegram and the office can never approve the same item twice — and the `Executor` re-checks `APPROVED` itself and has an explicit allow-list of executable action types. Rejections with a reason are fed back so the agent learns. The one exception (Aya) is a narrowly scoped, separately enforced permission.
+- **Result:** the worst an agent can do is write a bad draft that waits in a queue. → [`samples/ApprovalGate.js`](samples/ApprovalGate.js)
 
----
+### 2. Cost control: per-agent tracking, a monthly cap and caching
+- **Problem:** dozens of scheduled agents calling an LLM can quietly burn a small company's budget.
+- **Decision:** all code talks to Claude through one wrapper. It checks the monthly USD cap before each call, sends it with automatic **prompt caching**, prices the response from its real usage (input, output, cache reads/writes, web searches) and records it per day and per agent. Unknown models are priced at the highest rate, never as free. At 80% the founder is warned; at 100% non-essential agents stop while the customer assistant and the founder's chat keep running. Recording never throws, so a paid answer is never lost.
+- **Result:** a hard, visible monthly ceiling with a per-agent breakdown (`/tokens`). → [`samples/TokenBudget.js`](samples/TokenBudget.js), [`samples/TrackedClaude.js`](samples/TrackedClaude.js)
 
-## ✨ Key Features
+### 3. Safety by code in browser tours
+- **Problem:** letting a model drive a real browser inside a live app could change data, send messages or wander off-site — and a prompt rule alone is not a guarantee.
+- **Decision:** the model can only *look, press, scroll, go back, keep a screenshot, or finish*. It never types: the demo account's credentials come from the environment and are typed by code, so the model never sees them. Buttons whose labels match save/send/pay/delete/sign-out (Arabic and English) are refused in code. Network routing aborts every request to a host that is not the app's own (plus the platform hosts it needs). Steps and screenshots are capped.
+- **Result:** tours that produce real screenshots for videos without being able to modify anything. Covered by its own test file. → [`samples/AppRunner.js`](samples/AppRunner.js)
 
-- 📲 **Telegram as a control panel:** approve and reject drafts, trigger agents on demand, and get a daily summary
-- 💬 **Telegram as a WhatsApp inbox:** every customer conversation is mirrored as a thread. Swipe-reply on Telegram goes straight to the customer, and the bot steps back into "human mode" automatically
-- 🧠 **Trainable customer agent:** rules, approved Q&A pairs, and the owner's own replies are learned as style examples, all without code changes
-- 🎨 **Brand-consistent visuals:** headlines are rendered in code (never by the image model), using a fixed brand kit
-- 📊 **Lead and question logging** to Google Sheets for later review
-- 🔁 **CI/CD:** every push to `main` deploys to production automatically, with a health check
+### 4. Team discussion that ends in one decision
+- **Problem:** asking several agents separately produces several overlapping, sometimes contradictory reports for one person to reconcile.
+- **Decision:** a two-round discussion — each member gives an opinion, then reads the others and answers them — followed by a leader (the CTO agent in technical meetings) who closes with a **JSON-schema** decision: ready or not, at most 5 fixes, how disagreements were resolved, and at most 3 yes/no questions only the founder can answer. Peer text is treated as information, not instructions. The decision is remembered so a later "yes" is understood.
+- **Result:** one short, actionable decision instead of five reports. → [`samples/TeamDiscussion.js`](samples/TeamDiscussion.js)
 
----
+### 5. CI/CD with tests and automatic rollback
+- **Problem:** a bot that serves customers cannot be deployed by hand over SSH and hoped for.
+- **Decision:** GitHub Actions runs on every PR and push: every file must parse, every module must load, then the test suite runs against an **in-memory database** (no keys, no real messages). Only a green push to `main` deploys, on a self-hosted runner that connects out to GitHub (no inbound SSH). The service must stay active through a health check; if any step fails, the workflow resets to the previous commit, reinstalls and restarts.
+- **Result:** deploys are hands-off, and a broken version rolls itself back. → [`samples/deploy.yml`](samples/deploy.yml)
 
-## 🧰 Tech Stack
+## Tech stack
 
-**Runtime:** Node.js (ES modules) · Express
-**AI:** Anthropic Claude API · OpenAI image generation
-**Data:** Cloud Firestore · Firebase Cloud Functions · Google Sheets API
-**Channels:** WhatsApp Cloud API (Meta) · Telegram Bot API · LinkedIn API · Instagram Graph API · Facebook Pages API
-**Ops:** DigitalOcean (Linux VPS) · systemd · GitHub Actions (self-hosted runner) · Nginx · Cloudflare
+Node.js (ESM) · Anthropic Claude API (structured JSON outputs, vision, web search, prompt caching) · Cloud Firestore · Express · Playwright (headless Chromium) · ffmpeg + `@napi-rs/canvas` · WhatsApp Cloud API · Telegram Bot API · LinkedIn / Instagram / Facebook APIs · node `test` runner · GitHub Actions (self-hosted runner) · DigitalOcean · nginx · systemd
 
----
+## Numbers
 
-## 📸 Screenshots
+Counted from the code, not estimated:
 
-> The interface is in Arabic: the system is built for an Arabic-speaking market.
+| | |
+|---|---|
+| Role agents in `roles.js` | **24** |
+| Automated tests (`npm run test:office`) | **97**, in 12 test files — all passing |
 
-**How it works:** a message on Telegram → the Master Agent routes it → specialised agents draft → one-tap approval → publish and audit log.
+## My role
 
-![How the AI agents system works](docs/screenshots/how-it-works.png)
+I designed, built and operate this system end to end: the architecture, the safety model, every agent's brief, the integrations, the office, the video pipeline, the tests and the deployment. It runs in production for my own company, [Rovira](https://rovira.dev).
 
-**Agent workflow:** triggers, routing, approval branch (approve → publish / reject → archive), and the audit log.
-
-![Agents workflow diagram](docs/screenshots/agents-workflow.png)
-
-**Telegram in action:**
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/telegram-linkedin-draft.jpg" width="300" alt="Telegram: a LinkedIn draft waiting for approval"></td>
-    <td align="center"><img src="docs/screenshots/telegram-company-profile.jpg" width="300" alt="Telegram: updating the company profile in plain language"></td>
-  </tr>
-  <tr>
-    <td align="center">A LinkedIn draft waiting for approval</td>
-    <td align="center">Updating the company knowledge in plain language</td>
-  </tr>
-</table>
-
----
-
-## 📈 Impact
-
-- 🌙 **24/7 first response** to customers on WhatsApp, with no risk of the bot inventing prices or commitments
-- 🎯 **Focused attention:** only strong freelance matches and hot leads reach the owner
-- 🚀 **Fast, automated delivery:** every push to `main` deploys itself; median deploy time ~26 s (from GitHub Actions run history, October 2026)
-
----
-
-## 👩‍💻 Author
-
-**Reem Mansour** · [rovira.dev](https://rovira.dev) · [LinkedIn](https://linkedin.com/in/reem-mansour-a76938247)
+**Reem Mansour** — Full-Stack Software Engineer · [rovira.dev](https://rovira.dev) · [LinkedIn](https://linkedin.com/in/reem-mansour-a76938247) · reem.mns.ba@gmail.com
