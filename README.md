@@ -6,6 +6,13 @@ English · [العربية](README.ar.md)
 
 > This repository is a public showcase. The current, complete system is kept in a private repository and is available for review on request: **reem.mns.ba@gmail.com**. The [`samples/`](samples) folder contains real files copied from it (with app addresses redacted).
 
+![Agent workflow: Telegram or schedule, main agent, specialist agents, approval, publish, audit log](docs/workflow.png)
+
+<p>
+  <img src="docs/telegram-chat.jpg" alt="Founder chatting with the agent on Telegram" width="240">
+  <img src="docs/how-it-works.png" alt="How the system works, step by step" width="520">
+</p>
+
 ---
 
 ## What it does
