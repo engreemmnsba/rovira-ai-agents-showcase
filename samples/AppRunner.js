@@ -1,6 +1,7 @@
 // SAMPLE (Rovira AI agents): an AI-driven browser tour of a web app, with safety in code.
 // Demo account typed by code (the model never sees it), no typing by the model, a deny-list
-// of dangerous buttons, and network routing that blocks every host but the app's own.
+// of dangerous buttons (also checked for coordinate taps), and network routing that blocks
+// every host but the app's own, its Firebase sibling and Google's API/static hosts.
 
 import fs from "fs/promises";
 import path from "path";
@@ -35,13 +36,24 @@ export function appOf(task) {
 }
 
 // Hosts a Flutter web app with Firebase needs. Anything else is blocked.
-const HELPERS = /(^|\.)(googleapis\.com|gstatic\.com|firebaseapp\.com|firebaseio\.com|web\.app|google\.com|fonts\.googleapis\.com)$/;
+const HELPERS = /(^|\.)(googleapis\.com|gstatic\.com)$/;
 export function allowedHost(host, appUrl) {
   const own = new URL(appUrl).hostname;
-  return host === own || HELPERS.test(host);
+  const sibling = own.endsWith(".web.app") ? own.replace(/\.web\.app$/, ".firebaseapp.com") : null;
+  return host === own || host === sibling || HELPERS.test(host);
 }
 
-const NEVER = /حذف|احذف|delete|remove|خروج|logout|log out|sign out|إرسال|ارسال|ابعت|send|دفع|ادفع|pay|حفظ|احفظ|save|تأكيد|confirm|إلغاء|cancel|نشر|publish|تحديث التطبيق|update/i;
+const NEVER = /حذف|احذف|delete|remove|خروج|logout|log out|sign out|إرسال|ارسال|ابعت|send|دفع|ادفع|pay|حفظ|احفظ|save|تأكيد|confirm|إلغاء|cancel|نشر|publish|تحديث التطبيق|update|إضافة|اضافة|أضف|add|تعديل|edit|submit|نعم|yes|موافق|ok|سحب|تحويل|transfer/i;
+export async function labelAt(page, [x, y]) {
+  return page.evaluate(([px, py]) => {
+    let el = document.elementFromPoint(px, py);
+    for (let i = 0; el && i < 4; i++, el = el.parentElement) {
+      const t = (el.getAttribute?.("aria-label") || el.innerText || "").trim();
+      if (t) return t.slice(0, 80);
+    }
+    return "";
+  }, [x, y]).catch(() => "");
+}
 export const safeToPress = label => !NEVER.test(String(label || ""));
 
 const MAX_STEPS = 14;
@@ -213,8 +225,9 @@ export async function tourApp(appId, goal, { dir, agentId = "montage", client = 
       } else if (move.action === "press") {
         const item = items[move.target - 1];
         const spot = item ? [item.x, item.y] : [move.x, move.y];
-        if (item && !safeToPress(item.label)) { history.push(`ممنوع: ${item.label}`); continue; }
         if (!inside(spot)) continue;
+        const label = item ? item.label : await labelAt(page, spot);
+        if (!label || !safeToPress(label)) { history.push(`ممنوع: ${label || "عنصر مش معروف"}`); continue; }
         await page.mouse.click(...spot);
         await page.waitForTimeout(1800);
         await enableSemantics(page);

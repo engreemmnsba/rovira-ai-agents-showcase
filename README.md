@@ -4,7 +4,7 @@
 
 English · [العربية](README.ar.md)
 
-> This repository is a public showcase. The full system lives in a private repository and is available for review on request: **reem.mns.ba@gmail.com**. The [`samples/`](samples) folder contains real files copied from it.
+> This repository is a public showcase. The current, complete system is kept in a private repository and is available for review on request: **reem.mns.ba@gmail.com**. The [`samples/`](samples) folder contains real files copied from it (with app addresses redacted).
 
 ---
 
@@ -75,7 +75,7 @@ flowchart LR
 
 ### 3. Safety by code in browser tours
 - **Problem:** letting a model drive a real browser inside a live app could change data, send messages or wander off-site — and a prompt rule alone is not a guarantee.
-- **Decision:** the model can only *look, press, scroll, go back, keep a screenshot, or finish*. It never types: the demo account's credentials come from the environment and are typed by code, so the model never sees them. Buttons whose labels match save/send/pay/delete/sign-out (Arabic and English) are refused in code. Network routing aborts every request to a host that is not the app's own (plus the platform hosts it needs). Steps and screenshots are capped.
+- **Decision:** the model can only *look, press, scroll, go back, keep a screenshot, or finish*. It never types: the demo account's credentials come from the environment and are typed by code, so the model never sees them. Buttons whose labels match save/send/pay/delete/sign-out/add/edit/confirm (Arabic and English) are refused in code, and a tap by coordinates is checked against the label of the element under it (an unlabelled spot is refused too). Network routing aborts every request to a host that is not the app's own; the only exceptions are its Firebase sibling (`*.firebaseapp.com` for a `*.web.app` app) and Google's API and static hosts (`googleapis.com`, `gstatic.com`). Steps and screenshots are capped.
 - **Result:** tours that produce real screenshots for videos without being able to modify anything. Covered by its own test file. → [`samples/AppRunner.js`](samples/AppRunner.js)
 
 ### 4. Team discussion that ends in one decision
