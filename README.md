@@ -13,6 +13,14 @@ English · [العربية](README.ar.md)
   <img src="docs/how-it-works.png" alt="How the system works, step by step" width="520">
 </p>
 
+### The live office
+
+Every agent sits at a desk in its department. When one finishes a draft, it walks to the approvals room and the draft waits under **Waiting** until I approve or reject it with a reason. The screenshots below use demo data, not real clients.
+
+![The live office: every agent at its desk, and the activity feed](docs/office-chat.jpg)
+
+![Drafts waiting for a human decision: approve, reject, or reject with a reason the agent learns from](docs/office-wait.jpg)
+
 ---
 
 ## What it does
